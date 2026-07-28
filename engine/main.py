@@ -1,17 +1,16 @@
-"""
-EduPulse Engine — FastAPI Server
-Serves the AI Chatbot and Recommendation Engine via REST + SSE.
+r"""
+EduPulse Engine — FastAPI Server (100% Pure Local Offline Mode)
+Serves the AI Chatbot and Recommendation Engine via REST + SSE entirely offline using local MySQL data.
 
-Run from inside engine/:
-    .venv\\Scripts\\uvicorn main:app --reload --port 8000
+Run from root OR engine/:
+    .venv\Scripts\uvicorn main:app --reload --port 8000
 """
 
-import os, json, asyncio
+import os, json, asyncio, re
 from typing import AsyncGenerator
 from dotenv import load_dotenv
 
 # ── Robust .env loading ───────────────────────────────────────────────────────
-# Works whether uvicorn is run from engine/ or from the project root
 _THIS_FILE = os.path.abspath(__file__)          # .../EduPulse/engine/main.py
 _ENGINE_DIR = os.path.dirname(_THIS_FILE)       # .../EduPulse/engine
 _ROOT_DIR   = os.path.dirname(_ENGINE_DIR)      # .../EduPulse
@@ -19,23 +18,16 @@ _ROOT_DIR   = os.path.dirname(_ENGINE_DIR)      # .../EduPulse
 _env_path = os.path.join(_ROOT_DIR, '.env')
 if os.path.exists(_env_path):
     load_dotenv(_env_path, override=True)
-    print(f'✅ Loaded .env from: {_env_path}')
+    print(f'[OK] Loaded .env from: {_env_path}')
 else:
-    print(f'⚠️  .env not found at: {_env_path}')
+    print(f'[!] .env not found at: {_env_path}')
 
-BASE_URL = os.getenv('OPEN_ROUTER_BASE_URL', 'https://openrouter.ai/api/v1')
-API_KEY  = os.getenv('OPEN_ROUTER_API_KEY', '')
-MODEL    = os.getenv('OPEN_ROUTER_MODEL', 'openai/gpt-4o-mini')
-DB_RAW   = os.getenv('DATABASE_URL', 'mysql+pymysql://root@localhost:3306/edupulse')
-
-DB_URL = DB_RAW.replace('mysql://', 'mysql+pymysql://', 1) if DB_RAW.startswith('mysql://') else DB_RAW
-
+DB_RAW    = os.getenv('DATABASE_URL', 'mysql+pymysql://root@localhost:3306/edupulse')
+DB_URL    = DB_RAW.replace('mysql://', 'mysql+pymysql://', 1) if DB_RAW.startswith('mysql://') else DB_RAW
 ARTIFACTS = os.path.join(_ENGINE_DIR, 'artifacts')
 
 # ── Startup diagnostics ───────────────────────────────────────────────────────
-print(f'   OPEN_ROUTER_BASE_URL : {BASE_URL}')
-print(f'   OPEN_ROUTER_API_KEY  : {"SET (" + API_KEY[:12] + "...)" if API_KEY else "NOT SET ⚠️"}')
-print(f'   OPEN_ROUTER_MODEL    : {MODEL}')
+print('   MODE                 : 100% Pure Local Offline Engine')
 print(f'   DATABASE_URL         : {DB_URL.split("@")[1] if "@" in DB_URL else DB_URL}')
 print(f'   ARTIFACTS DIR        : {ARTIFACTS}')
 
@@ -45,16 +37,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
-from openai import OpenAI
-from duckduckgo_search import DDGS
 import joblib
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import LabelEncoder
 
-# ── Clients (created after env is loaded) ────────────────────────────────────
-llm_client = OpenAI(base_url=BASE_URL, api_key=API_KEY)
-db_engine  = create_engine(DB_URL, pool_pre_ping=True, pool_recycle=3600)
+# Database Engine
+db_engine = create_engine(DB_URL, pool_pre_ping=True, pool_recycle=3600)
 
 # ── Load recommendation artifacts ────────────────────────────────────────────
 _model       = None
@@ -72,14 +61,14 @@ def _load_artifacts():
         _le_resource = joblib.load(os.path.join(ARTIFACTS, 'le_resource.pkl'))
         with open(os.path.join(ARTIFACTS, 'recommender_metadata.json')) as f:
             _metadata = json.load(f)
-        print('✅ Recommendation artifacts loaded')
+        print('[OK] Recommendation artifacts loaded')
     except FileNotFoundError:
-        print('⚠️  Recommendation artifacts not found — run recommendation.ipynb first')
+        print('[!] Recommendation artifacts not found — run recommendation.ipynb first')
 
 _load_artifacts()
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────
-app = FastAPI(title='EduPulse Engine', version='1.0.0')
+app = FastAPI(title='EduPulse Engine (Pure Offline)', version='2.1.0')
 
 app.add_middleware(
     CORSMiddleware,
@@ -89,18 +78,21 @@ app.add_middleware(
     allow_headers=['*'],
 )
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+# ── Helpers & Pure Offline Knowledge Engine ───────────────────────────────────
 
-def get_db_context() -> str:
-    """Pull real-time stats from MySQL for the chatbot system prompt."""
+def get_db_context() -> dict:
+    """Pull real-time stats from MySQL for offline knowledge synthesis."""
     try:
         with db_engine.connect() as conn:
-            total_students  = conn.execute(text('SELECT COUNT(*) FROM student')).scalar()
-            overdue_tuition = conn.execute(text("SELECT COUNT(*) FROM student WHERE tuitionStatus='Overdue'")).scalar()
-            pending_medical = conn.execute(text("SELECT COUNT(*) FROM student WHERE medicalStatus='Pending'")).scalar()
-            total_resources = conn.execute(text('SELECT COUNT(*) FROM resource')).scalar()
-            open_tickets    = conn.execute(text("SELECT COUNT(*) FROM ticket WHERE status='open'")).scalar()
-            total_campaigns = conn.execute(text('SELECT COUNT(*) FROM campaign')).scalar()
+            total_students  = conn.execute(text('SELECT COUNT(*) FROM student')).scalar() or 0
+            overdue_tuition = conn.execute(text("SELECT COUNT(*) FROM student WHERE tuitionStatus='Overdue'")).scalar() or 0
+            cleared_tuition = conn.execute(text("SELECT COUNT(*) FROM student WHERE tuitionStatus='Cleared'")).scalar() or 0
+            pending_medical = conn.execute(text("SELECT COUNT(*) FROM student WHERE medicalStatus='Pending'")).scalar() or 0
+            cleared_medical = conn.execute(text("SELECT COUNT(*) FROM student WHERE medicalStatus='Cleared'")).scalar() or 0
+            total_resources = conn.execute(text('SELECT COUNT(*) FROM resource')).scalar() or 0
+            open_tickets    = conn.execute(text("SELECT COUNT(*) FROM ticket WHERE status='open'")).scalar() or 0
+            total_tickets   = conn.execute(text('SELECT COUNT(*) FROM ticket')).scalar() or 0
+            total_campaigns = conn.execute(text('SELECT COUNT(*) FROM campaign')).scalar() or 0
             recent_campaigns = conn.execute(text(
                 'SELECT title, audience, sentDate FROM campaign ORDER BY createdAt DESC LIMIT 5'
             )).fetchall()
@@ -110,55 +102,178 @@ def get_db_context() -> str:
             recent_tickets = conn.execute(text(
                 "SELECT subject, studentMatricule, status FROM ticket ORDER BY createdAt DESC LIMIT 5"
             )).fetchall()
+            sample_resources = conn.execute(text(
+                "SELECT title, type, dept, level FROM resource ORDER BY id DESC LIMIT 5"
+            )).fetchall()
 
-        return f"""## EduPulse Live Database — {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M')}
-- **Total Students**: {total_students:,}
-- **Overdue Tuition**: {overdue_tuition:,} students
-- **Pending Medical Clearance**: {pending_medical:,} students
-- **Total Academic Resources**: {total_resources:,}
-- **Open Support Tickets**: {open_tickets}
-- **Total Campaigns**: {total_campaigns}
-- **Faculties**: {', '.join(r[0] for r in faculties)}
-- **Recent Campaigns**: {'; '.join(f"{r[0]} → {r[1]} ({r[2]})" for r in recent_campaigns) or 'None'}
-- **Recent Tickets**: {'; '.join(f"#{r[1]} — {r[0]} [{r[2]}]" for r in recent_tickets) or 'None'}"""
+        return {
+            'total_students': total_students,
+            'overdue_tuition': overdue_tuition,
+            'cleared_tuition': cleared_tuition,
+            'pending_medical': pending_medical,
+            'cleared_medical': cleared_medical,
+            'total_resources': total_resources,
+            'open_tickets': open_tickets,
+            'total_tickets': total_tickets,
+            'total_campaigns': total_campaigns,
+            'faculties': [r[0] for r in faculties if r[0]],
+            'recent_campaigns': recent_campaigns,
+            'recent_tickets': recent_tickets,
+            'sample_resources': sample_resources,
+        }
     except Exception as e:
-        return f'[Database context unavailable: {e}]'
+        return {'error': str(e)}
 
 
-def web_search(query: str, max_results: int = 4) -> str:
-    try:
-        with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=max_results))
-        if not results:
-            return ''
-        return '\n'.join(f"- **{r['title']}**: {r['body']}" for r in results)
-    except Exception:
-        return ''
+def generate_offline_response(message: str) -> str:
+    """Generate intelligent response using local MySQL data and built-in EduPulse knowledge base."""
+    msg_lower = message.lower()
+    data = get_db_context()
 
+    if 'error' in data:
+        return f"⚠️ **Offline Database Error**: Unable to query local MySQL database. Details: `{data['error']}`"
 
-def build_system_prompt(db_context: str, search_context: str = '') -> str:
-    prompt = f"""You are EduPulse AI, an intelligent academic assistant for the EduPulse university management platform.
+    # Intent 1: Overall summary / stats / platform status
+    if any(k in msg_lower for k in ['status', 'summary', 'overview', 'statistics', 'stats', 'total student', 'dashboard', 'metric', 'how many student']):
+        fac_list = "\n".join([f"- {f}" for f in data['faculties']])
+        return f"""### 📊 EduPulse System Overview (Live Local Database)
 
-You have real-time access to the EduPulse database. Current platform status:
+**Student Metrics:**
+- **Total Registered Students**: {data['total_students']:,}
+- **Tuition Status**: {data['cleared_tuition']:,} Cleared | **{data['overdue_tuition']:,} Overdue**
+- **Medical Clearance**: {data['cleared_medical']:,} Cleared | **{data['pending_medical']:,} Pending**
 
-{db_context}
+**Academic & Support Resources:**
+- **Academic Resources**: {data['total_resources']:,} documents, past papers & lecture notes
+- **Support Tickets**: {data['open_tickets']} Open / {data['total_tickets']} Total
+- **Announcements & Campaigns**: {data['total_campaigns']} broadcast campaigns sent
 
-## Your Capabilities
-- Answer questions about student clearances, tuition, medical status, and support tickets using live database data
-- Recommend academic resources (past papers, notes, video lectures) for any course or department
-- Explain university processes clearly and accurately
-- Provide study guidance, exam tips, and academic advice
-- Search the web for current academic information and resources
-
-## Response Style
-- Always respond in **rich markdown** with headers, bullet points, tables, and code blocks where relevant
-- Be accurate, professional, and helpful
-- When referencing platform data, cite the live figures above
-- Format resource recommendations as structured lists with titles and descriptions
+**Registered Faculties ({len(data['faculties'])}):**
+{fac_list}
 """
-    if search_context:
-        prompt += f'\n## Relevant Web Information\n{search_context}\n'
-    return prompt
+
+    # Intent 2: Tuition & Fees
+    if any(k in msg_lower for k in ['tuition', 'fee', 'overdue', 'payment', 'debt', 'finance', 'pay']):
+        return f"""### 💳 EduPulse Tuition & Fee Management
+
+According to the live local database:
+- **Overdue Tuition Accounts**: **{data['overdue_tuition']:,} students** currently have overdue tuition fees.
+- **Cleared Accounts**: **{data['cleared_tuition']:,} students** have fully settled their balance.
+
+#### 📌 How to Resolve Tuition Status:
+1. Log into your **EduPulse Student Portal**.
+2. Navigate to **Finances & Fees** -> **Tuition Payments**.
+3. Select your semester installment and complete payment via **Mobile Money / Bank Transfer**.
+4. Once verified, your status will instantly update from `Overdue` to `Cleared`.
+"""
+
+    # Intent 3: Medical Clearance
+    if any(k in msg_lower for k in ['medical', 'health', 'clearance', 'doctor', 'hospital', 'clinic']):
+        return f"""### 🩺 Medical Clearance Status & Process
+
+Live platform statistics:
+- **Pending Clearance**: **{data['pending_medical']:,} students** are awaiting medical validation.
+- **Cleared Students**: **{data['cleared_medical']:,} students** are fully cleared.
+
+#### 📝 Steps to Obtain Medical Clearance:
+1. Visit the **University Medical Centre** or an authorized health clinic.
+2. Complete the required chest X-ray, lab screenings, and physical assessment.
+3. Upload your signed medical form under **Student Portal -> Clearance -> Medical Document Upload**.
+4. The Health Services team will verify your submission within **48 hours**.
+"""
+
+    # Intent 4: Support Tickets
+    if any(k in msg_lower for k in ['ticket', 'support', 'issue', 'helpdesk', 'complain', 'assistance', 'inquiry']):
+        tickets_fmt = "\n".join([f"- **#{r[1]}**: {r[0]} `[{r[2]}]`" for r in data['recent_tickets']]) or "No recent tickets."
+        return f"""### 🎫 Helpdesk & Support Tickets
+
+Current Support Overview:
+- **Active Open Tickets**: **{data['open_tickets']}**
+- **Total Logged Tickets**: {data['total_tickets']}
+
+#### 🕒 Recent Support Enquiries:
+{tickets_fmt}
+
+#### 📩 How to Submit a Support Ticket:
+1. Click on **Support & Helpdesk** in the sidebar.
+2. Select category (Academic, Financial, Technical, Administrative).
+3. Provide matricule number, subject line, and detailed description.
+4. Track real-time progress under **My Tickets**.
+"""
+
+    # Intent 5: Academic Resources & Recommendations
+    if any(k in msg_lower for k in ['resource', 'recommend', 'past paper', 'note', 'lecture', 'book', 'pdf', 'study', 'course', 'material']):
+        res_fmt = "\n".join([f"- **{r[0]}** (`{r[1]}`) — Dept: *{r[2]}* (Level {r[3]})" for r in data['sample_resources']]) or "No resources."
+        return f"""### 📚 EduPulse Academic Resource Library
+
+The library holds **{data['total_resources']:,} academic resources** curated across all faculties.
+
+#### 🌟 Recommended Study Materials:
+{res_fmt}
+
+#### 🔍 How to Find Resources for Your Courses:
+- Go to the **Resource Hub** on EduPulse.
+- Filter by your **Faculty**, **Department**, and **Level** (e.g., Level 100-400).
+- Download past examination papers, course outlines, and video tutorials for offline studying.
+"""
+
+    # Intent 6: Campaigns & Announcements
+    if any(k in msg_lower for k in ['campaign', 'announcement', 'notice', 'broadcast', 'news']):
+        camp_fmt = "\n".join([f"- **{r[0]}** (Audience: *{r[1]}*, Date: {r[2]})" for r in data['recent_campaigns']]) or "No recent campaigns."
+        return f"""### 📢 Campus Broadcasts & Campaigns
+
+Total broadcasts sent: **{data['total_campaigns']}**
+
+#### 📬 Latest Official Notices:
+{camp_fmt}
+
+Stay updated by checking the **Announcements** section in your student dashboard regularly!
+"""
+
+    # Intent 7: Exam Tips & Academic Advice
+    if any(k in msg_lower for k in ['exam', 'prep', 'tip', 'advice', 'grade', 'gpa', 'study tip', 'test', 'session']):
+        return f"""### 💡 Exam Preparation & Academic Success Tips
+
+Here are proven strategies to boost your academic performance at EduPulse:
+
+1. **Utilize Past Papers**: Download past exam papers from the **Resource Hub** to understand exam structure and recurring question patterns.
+2. **Active Recall & Spaced Repetition**: Review notes in 25-minute focused blocks (Pomodoro technique) rather than late night cramming.
+3. **Form Study Groups**: Collaborate with peers in your faculty ({', '.join(data['faculties'][:3])}).
+4. **Monitor Support & Clearances**: Ensure your tuition and medical clearances are marked `Cleared` to prevent exam registration holds.
+5. **Seek Academic Help Early**: Use the EduPulse Helpdesk to contact lecturers or academic advisors before mid-term exams.
+"""
+
+    # Default / General Platform Response
+    return f"""### 🎓 Welcome to EduPulse AI Assistant (Pure Offline Mode)
+
+I am your local academic assistant powered by the EduPulse live database and platform knowledge engine.
+
+#### 📊 Live Platform Summary:
+- **Total Students**: {data['total_students']:,}
+- **Academic Resources**: {data['total_resources']:,}
+- **Open Support Tickets**: {data['open_tickets']}
+
+#### ❓ You can ask me about:
+1. **Student Clearances & Stats** ("How many students have overdue tuition?")
+2. **Medical Clearance Procedures** ("How do I get medical clearance?")
+3. **Academic Resources & Past Papers** ("Recommend study materials for Level 200")
+4. **Helpdesk & Support Tickets** ("What are recent support tickets?")
+5. **Exam Tips & Policies** ("Give me exam preparation advice")
+"""
+
+
+async def stream_offline_response(message: str) -> AsyncGenerator[bytes, None]:
+    """Stream intelligent offline response with simulated thinking delay."""
+    # Simulated thinking delay (600ms) to allow UI to render thinking animation
+    await asyncio.sleep(0.6)
+
+    response_text = generate_offline_response(message)
+    chunks = re.split(r'(\s+)', response_text)
+    for c in chunks:
+        if c:
+            yield f'data: {json.dumps({"token": c})}\n\n'.encode()
+            await asyncio.sleep(0.008)
+    yield b'data: [DONE]\n\n'
 
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
@@ -180,63 +295,38 @@ class RecommendRequest(BaseModel):
 
 @app.get('/health')
 def health():
+    db_ok = False
+    try:
+        with db_engine.connect() as conn:
+            conn.execute(text('SELECT 1'))
+            db_ok = True
+    except Exception:
+        pass
+
     return {
         'status': 'ok',
-        'model': MODEL,
-        'api_key_set': bool(API_KEY),
+        'mode': '100% Pure Local Offline',
+        'database_connected': db_ok,
         'artifacts_loaded': _model is not None,
     }
 
 
 @app.post('/chat')
 async def chat_endpoint(req: ChatRequest):
-    """Stream AI chatbot response token-by-token via SSE."""
-    if not API_KEY:
-        raise HTTPException(status_code=503, detail='OPEN_ROUTER_API_KEY is not set in .env')
-
-    async def generate() -> AsyncGenerator[bytes, None]:
-        db_ctx = get_db_context()
-
-        academic_kws = ['latest', 'current', 'recent', 'recommend', 'resource', 'how to',
-                        'study', 'exam', 'course', 'learn', 'tutorial', 'research', 'find']
-        should_search = any(kw in req.message.lower() for kw in academic_kws)
-        search_ctx = web_search(f'university education {req.message}') if should_search else ''
-
-        system_prompt = build_system_prompt(db_ctx, search_ctx)
-
-        messages = [
-            {'role': 'system', 'content': system_prompt},
-            *req.history[-10:],
-            {'role': 'user', 'content': req.message},
-        ]
-
-        try:
-            stream = llm_client.chat.completions.create(
-                model=MODEL,
-                messages=messages,
-                temperature=0.7,
-                max_tokens=1500,
-                stream=True,
-            )
-            for chunk in stream:
-                delta = chunk.choices[0].delta.content
-                if delta:
-                    yield f'data: {json.dumps({"token": delta})}\n\n'.encode()
-                    await asyncio.sleep(0)
-            yield b'data: [DONE]\n\n'
-        except Exception as e:
-            yield f'data: {json.dumps({"token": f"\n\n⚠️ Error: {e}"})}\n\n'.encode()
-            yield b'data: [DONE]\n\n'
-
-    return StreamingResponse(generate(), media_type='text/event-stream', headers={
-        'Cache-Control': 'no-cache',
-        'X-Accel-Buffering': 'no',
-    })
+    """Stream AI chatbot response token-by-token via SSE (Pure Offline)."""
+    return StreamingResponse(
+        stream_offline_response(req.message),
+        media_type='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+        }
+    )
 
 
 @app.post('/recommend')
 def recommend_endpoint(req: RecommendRequest):
-    """Return ML-scored resource recommendations for a student."""
+    """Return ML-scored resource recommendations for a student (Offline)."""
     try:
         conditions = ['1=1']
         params: dict = {}
@@ -294,23 +384,7 @@ def recommend_endpoint(req: RecommendRequest):
             scored = df_res.sample(min(req.limit, len(df_res))).to_dict('records')
 
         result = scored[:req.limit]
-
-        context_note = 'Resources selected based on your profile and interaction history.'
-        if API_KEY:
-            try:
-                ctx_resp = llm_client.chat.completions.create(
-                    model=MODEL,
-                    messages=[{'role': 'user', 'content': (
-                        f"In one sentence, explain why these resources are useful "
-                        f"for a {'Level ' + str(req.level) + ' ' if req.level else ''}"
-                        f"{req.dept or 'university'} student: "
-                        f"{[r['title'] for r in result[:5]]}"
-                    )}],
-                    max_tokens=120,
-                )
-                context_note = ctx_resp.choices[0].message.content
-            except Exception:
-                pass
+        context_note = f"Recommended {len(result)} academic resources based on profile and course criteria."
 
         return {
             'recommendations': result,
