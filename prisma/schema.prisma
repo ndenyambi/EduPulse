@@ -1,5 +1,6 @@
 datasource db {
-  provider = "mysql"
+  // provider = "mysql"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -17,8 +18,8 @@ model Student {
   faculty       String
   dept          String
   level         Int
-  tuitionStatus String               // "Paid" | "Overdue"
-  medicalStatus String               // "Cleared" | "Pending"
+  tuitionStatus String // "Paid" | "Overdue"
+  medicalStatus String // "Cleared" | "Pending"
   createdAt     DateTime             @default(now())
   interactions  StudentInteraction[]
 }
@@ -27,7 +28,7 @@ model Resource {
   id           String               @id @default(uuid())
   title        String
   description  String               @db.Text
-  type         String               // "pastpaper" | "notes" | "youtube"
+  type         String // "pastpaper" | "notes" | "youtube"
   url          String
   faculty      String
   dept         String
@@ -40,8 +41,8 @@ model StudentInteraction {
   id         String   @id @default(uuid())
   studentId  String
   resourceId String
-  action     String   // "view" | "click" | "download" | "complete" | "search"
-  duration   Int?     // seconds (for view events)
+  action     String // "view" | "click" | "download" | "complete" | "search"
+  duration   Int? // seconds (for view events)
   metadata   String?  @db.Text // JSON string with extra context (search terms, etc.)
   createdAt  DateTime @default(now())
   student    Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
@@ -58,7 +59,7 @@ model Ticket {
   studentMatricule String
   subject          String
   description      String    @db.Text
-  status           String    // "open" | "closed"
+  status           String // "open" | "closed"
   date             String
   messages         Message[]
   createdAt        DateTime  @default(now())
@@ -66,7 +67,7 @@ model Ticket {
 
 model Message {
   id        String   @id @default(uuid())
-  sender    String   // "student" | "admin"
+  sender    String // "student" | "admin"
   text      String   @db.Text
   date      String
   ticketId  String
@@ -80,7 +81,7 @@ model Campaign {
   audience  String
   message   String   @db.Text
   sentDate  String
-  status    String   // "Sent" | "Draft"
+  status    String // "Sent" | "Draft"
   createdAt DateTime @default(now())
 }
 
