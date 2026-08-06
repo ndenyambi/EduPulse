@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 
 interface YoutubeViewerProps {
   url: string;
@@ -8,61 +8,254 @@ interface YoutubeViewerProps {
   onClose: () => void;
 }
 
-/**
- * Fullscreen Video Viewer supporting both YouTube embeds and local HTML5 videos (/fallback/sample.mp4).
- */
+// ── Custom HTML5 video player (used for mp4 fallback) ────────────────────────
+function Mp4Player({ src, title }: { src: string; title: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const seekRef   = useRef<HTMLInputElement>(null);
+  const [playing, setPlaying]     = useState(false);
+  const [muted, setMuted]         = useState(false);
+  const [volume, setVolume]       = useState(1);
+  const [current, setCurrent]     = useState(0);
+  const [duration, setDuration]   = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [showControls, setShowControls] = useState(true);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const fmt = (s: number) => {
+    const m = Math.floor(s / 60);
+    const sec = Math.floor(s % 60);
+    return `${m}:${sec.toString().padStart(2, '0')}`;
+  };
+
+  const resetHideTimer = useCallback(() => {
+    setShowControls(true);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => {
+      if (playing) setShowControls(false);
+    }, 3000);
+  }, [playing]);
+
+  useEffect(() => {
+    resetHideTimer();
+    return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
+  }, [resetHideTimer]);
+
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) { v.play(); setPlaying(true); }
+    else          { v.pause(); setPlaying(false); }
+    resetHideTimer();
+  };
+
+  const handleTimeUpdate = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    setCurrent(v.currentTime);
+    if (seekRef.current) seekRef.current.value = String(v.currentTime);
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = Number(e.target.value);
+    setCurrent(v.currentTime);
+  };
+
+  const handleVolume = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = videoRef.current;
+    if (!v) return;
+    const val = Number(e.target.value);
+    v.volume = val;
+    setVolume(val);
+    setMuted(val === 0);
+  };
+
+  const toggleMute = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !v.muted;
+    setMuted(v.muted);
+  };
+
+  const toggleFullscreen = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen();
+      setFullscreen(true);
+    } else {
+      document.exitFullscreen();
+      setFullscreen(false);
+    }
+  };
+
+  const progress = duration > 0 ? (current / duration) * 100 : 0;
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative w-full h-full bg-black flex items-center justify-center group select-none"
+      onMouseMove={resetHideTimer}
+      onClick={togglePlay}
+    >
+      <video
+        ref={videoRef}
+        src={src}
+        className="w-full h-full object-contain"
+        onLoadedMetadata={() => setDuration(videoRef.current?.duration ?? 0)}
+        onTimeUpdate={handleTimeUpdate}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => { setPlaying(false); setShowControls(true); }}
+        autoPlay
+      />
+
+      {/* Big play/pause overlay */}
+      {!playing && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <div className="w-20 h-20 rounded-full bg-black/50 backdrop-blur flex items-center justify-center border border-white/20">
+            <svg className="w-9 h-9 text-white ml-1" fill="currentColor" viewBox="0 0 24 24">
+              <polygon points="5,3 19,12 5,21"/>
+            </svg>
+          </div>
+        </div>
+      )}
+
+      {/* Controls bar */}
+      <div
+        className={`absolute bottom-0 left-0 right-0 px-4 pb-4 pt-10 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'}`}
+        style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.85) 0%, transparent 100%)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Seek bar */}
+        <div className="relative w-full h-1.5 bg-white/20 rounded-full mb-3 cursor-pointer group/seek">
+          <div className="absolute left-0 top-0 h-full bg-blue-500 rounded-full pointer-events-none" style={{ width: `${progress}%` }} />
+          <input
+            ref={seekRef}
+            type="range"
+            min={0}
+            max={duration || 100}
+            step={0.1}
+            defaultValue={0}
+            onChange={handleSeek}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          />
+        </div>
+
+        {/* Bottom row */}
+        <div className="flex items-center justify-between gap-3">
+          {/* Left: play + volume */}
+          <div className="flex items-center gap-3">
+            <button onClick={togglePlay} className="text-white hover:text-blue-400 transition cursor-pointer">
+              {playing ? (
+                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                  <rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>
+                </svg>
+              ) : (
+                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                  <polygon points="5,3 19,12 5,21"/>
+                </svg>
+              )}
+            </button>
+
+            <button onClick={toggleMute} className="text-white hover:text-blue-400 transition cursor-pointer">
+              {muted || volume === 0 ? (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                </svg>
+              )}
+            </button>
+
+            <input
+              type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume}
+              onChange={handleVolume}
+              className="w-20 h-1 accent-blue-500 cursor-pointer"
+            />
+
+            <span className="text-white/70 text-xs font-mono tabular-nums">
+              {fmt(current)} / {fmt(duration)}
+            </span>
+          </div>
+
+          {/* Right: title + fullscreen */}
+          <div className="flex items-center gap-3">
+            <span className="text-white/50 text-xs truncate max-w-[180px] hidden sm:block">{title}</span>
+            <button onClick={toggleFullscreen} className="text-white hover:text-blue-400 transition cursor-pointer">
+              {fullscreen ? (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+                </svg>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Main viewer ───────────────────────────────────────────────────────────────
 export default function YoutubeViewer({ url, title, onClose }: YoutubeViewerProps) {
-  const [useLocalVideo, setUseLocalVideo] = useState(false);
-  const [hasError, setHasError] = useState(false);
+  const [useFallback, setUseFallback] = useState(false);
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const isYouTube = (url.includes('youtube.com') || url.includes('youtu.be')) && !useLocalVideo;
-  const baseUrl = url.split('?')[0];
-  const embedUrl = `${baseUrl}?controls=1&rel=0&fs=1&modestbranding=0&iv_load_policy=3&autoplay=1`;
+  const isYouTube = url.includes('youtube.com') || url.includes('youtu.be');
+  const baseUrl   = url.split('?')[0];
+  const embedUrl  = `${baseUrl}?controls=1&rel=0&fs=1&modestbranding=1&iv_load_policy=3&autoplay=1`;
 
-  const videoSource = useLocalVideo || !url ? '/fallback/sample.mp4' : url;
+  // Start a silent 8-second timer; if YouTube iframe hasn't loaded, fall back to mp4
+  useEffect(() => {
+    if (!isYouTube || useFallback) return;
+    fallbackTimerRef.current = setTimeout(() => setUseFallback(true), 8000);
+    return () => { if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current); };
+  }, [isYouTube, useFallback]);
+
+  const handleIframeLoad  = () => { if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current); };
+  const handleIframeError = () => { if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current); setUseFallback(true); };
+
+  // Decide what to render in the player area
+  const showMp4 = !isYouTube || useFallback;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black font-sans">
-      {/* ── Top Bar ── */}
-      <div className="flex items-center justify-between px-5 py-3 bg-black/80 backdrop-blur border-b border-white/10 flex-shrink-0 z-10">
+
+      {/* ── Top bar ── */}
+      <div className="flex items-center justify-between px-5 py-3 bg-black/80 backdrop-blur-sm border-b border-white/10 flex-shrink-0 z-10">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center flex-shrink-0">
-            <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+          <div className="w-8 h-8 rounded-lg bg-blue-800 flex items-center justify-center flex-shrink-0">
+            <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+              <polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>
             </svg>
           </div>
           <div className="min-w-0">
             <p className="text-white font-bold text-sm truncate leading-none">{title}</p>
-            <p className="text-white/40 text-[11px] mt-0.5 font-mono">
-              {useLocalVideo ? 'Offline Local Video Player' : 'Video Lecture'}
-            </p>
+            <p className="text-white/40 text-[11px] mt-0.5 font-mono">Video Lecture</p>
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          {!useLocalVideo && (
-            <button
-              onClick={() => setUseLocalVideo(true)}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition cursor-pointer"
-            >
-              Play Local Video
-            </button>
-          )}
-          <button
-            onClick={onClose}
-            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-red-600/80 text-white flex items-center justify-center transition cursor-pointer"
-            title="Close viewer"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-        </div>
+        <button
+          onClick={onClose}
+          className="w-9 h-9 rounded-xl bg-white/10 hover:bg-red-600/80 text-white flex items-center justify-center transition cursor-pointer flex-shrink-0"
+        >
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
       </div>
 
-      {/* ── Player Body ── */}
-      <div className="flex-1 relative bg-black flex items-center justify-center">
-        {isYouTube ? (
+      {/* ── Player area ── */}
+      <div className="flex-1 relative bg-black overflow-hidden">
+        {!showMp4 ? (
+          /* YouTube iframe */
           <iframe
             src={embedUrl}
             title={title}
@@ -70,34 +263,12 @@ export default function YoutubeViewer({ url, title, onClose }: YoutubeViewerProp
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
             allowFullScreen
             loading="eager"
-            onError={() => setUseLocalVideo(true)}
+            onLoad={handleIframeLoad}
+            onError={handleIframeError}
           />
         ) : (
-          <div className="w-full h-full max-w-5xl max-h-[85vh] p-4 flex flex-col items-center justify-center">
-            <video
-              src={videoSource}
-              controls
-              autoPlay
-              className="w-full h-full rounded-2xl shadow-2xl bg-black border border-white/10 object-contain"
-              onError={() => setHasError(true)}
-            >
-              Your browser does not support HTML5 video playback.
-            </video>
-            {hasError && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/90 p-6 text-center">
-                <div className="w-14 h-14 rounded-2xl bg-red-900/40 border border-red-500/30 flex items-center justify-center mb-3">
-                  <svg className="w-7 h-7 text-red-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    <polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
-                  </svg>
-                </div>
-                <p className="text-white font-bold text-base">Offline Video File Required</p>
-                <p className="text-white/60 text-xs mt-1 max-w-md">
-                  To view videos completely offline, place your MP4 video file at{' '}
-                  <code className="bg-white/10 px-1.5 py-0.5 rounded text-blue-300">public/fallback/sample.mp4</code>.
-                </p>
-              </div>
-            )}
-          </div>
+          /* Full-featured mp4 player */
+          <Mp4Player src="/fallback/sample.mp4" title={title} />
         )}
       </div>
     </div>
