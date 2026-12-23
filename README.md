@@ -211,3 +211,50 @@ Next.js /api/chat route  ──proxy──▶  FastAPI /chat
                                           │
                       React frontend renders markdown
 ```
+
+## System Overview
+
+```mermaid
+flowchart LR
+    subgraph Client
+        A[Next.js App Router<br/>Student Portal / Admin CRM]
+    end
+    subgraph Server["Next.js API Routes"]
+        B[Auth / Students / Tickets /<br/>Resources / Campaigns / Stats]
+        C[SSE Pub-Sub<br/>lib/sse.ts]
+    end
+    subgraph AIEngine["Python AI Engine (FastAPI)"]
+        D[/chat/]
+        E[/recommend/]
+    end
+    F[(MySQL<br/>via Prisma)]
+    G[OpenRouter LLM]
+    H[DuckDuckGo Search]
+
+    A -- REST --> B
+    A -- SSE stream --> C
+    B --> F
+    B -- proxy --> D
+    B -- proxy --> E
+    D --> F
+    D --> G
+    D --> H
+    E --> F
+```
+
+---
+
+## Deployment
+
+EduPulse is not a static site — it needs a running MySQL instance and, for the AI features, a second long-running Python process (the FastAPI engine). It won't fit a purely static host like Netlify/GitHub Pages. A realistic free-tier path:
+
+1. **Database** — provision a free MySQL instance (e.g. Railway's free MySQL plan, or PlanetScale's free tier) and run `npx prisma migrate deploy` against it.
+2. **Next.js app** — deploy to [Vercel](https://vercel.com) (free tier handles Next.js API routes natively). Set `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, SMTP vars, `OPEN_ROUTER_*`, and `ENGINE_URL` as Vercel project environment variables.
+3. **AI engine** — deploy the `engine/` FastAPI app separately to [Render](https://render.com)'s free web service tier (`uvicorn main:app --host 0.0.0.0 --port $PORT`), then point `ENGINE_URL` at its public URL. Render's free tier spins down on idle, so expect a cold-start delay on the first chatbot/recommendation request after inactivity.
+4. Re-run `npx prisma db seed` against the hosted database once, to populate demo data.
+
+This two-service split (Next.js on Vercel + FastAPI on Render) is the natural free-tier shape for this architecture, since the two run on different language runtimes and can't share a single host.
+
+---
+
+Developed by [Nfor Nde Nyambi](https://nde.ndetek.com)
